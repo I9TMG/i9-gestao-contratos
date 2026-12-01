@@ -1,0 +1,81 @@
+{% load formatos %}<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><title>{{ c.codigo }} BM{{ bm.numero|stringformat:"02d" }} {{ bm.competencia|date:"m-Y" }}</title>
+<style>
+@page{size:A3 landscape;margin:8mm}
+body{font:9px/1.3 Arial,Helvetica,sans-serif;color:#111;margin:0;font-variant-numeric:tabular-nums}
+.topo{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:8px}
+.dados{border-collapse:collapse}.dados td{border:1px solid #999;padding:2px 6px}.dados td:first-child{font-weight:700;width:60px}
+.marca{text-align:right}.marca img{height:40px}.marca div{font-weight:700;font-size:10px}
+table.ev{border-collapse:separate;border-spacing:0;width:100%}
+table.ev th{background:#333;color:#fff;font-weight:700;padding:3px 4px;text-align:center;border:1px solid #333}
+table.ev td{padding:2px 4px;border-bottom:1px dotted #aaa;white-space:nowrap}
+table.ev td.desc{white-space:normal;min-width:180px}
+table.ev td.n{text-align:right}
+table.ev td.gap,table.ev th.gap{background:#fff!important;border:0!important;width:4px;padding:0}
+tr.bloco td,tr.fech td{background:#ff6600;color:#fff;font-weight:700;border-bottom:2px solid #fff}
+tr.geral td{background:#333;color:#fff;font-weight:700;border-bottom:2px solid #fff}
+tr.pacote td{background:#f2f2f2;font-weight:700}
+td.atual{background:#ffffcc}tr.bloco td.atual,tr.fech td.atual{background:#e65c00}
+td.ac{background:#fff4e5}
+.mes{font-size:8px;color:#555;text-align:center}
+.ass{display:flex;justify-content:space-around;margin-top:36px;text-align:center}
+.ass div{border-top:1px solid #333;padding-top:4px;min-width:260px}
+.hist{margin-top:14px;font-size:8px;color:#555}
+.btn{position:fixed;bottom:12px;right:12px;padding:8px 14px;background:#ff6600;color:#fff;border:0;border-radius:6px;font-weight:700;cursor:pointer}
+@media print{.btn{display:none}}
+</style></head>
+<body>
+<button class="btn" onclick="window.print()">Imprimir / salvar PDF</button>
+{% with ncol=ev.colunas|length %}
+<div class="topo">
+  <table class="dados">
+    <tr><td>Cliente:</td><td><b>{{ c.cliente.razao_social }}</b></td></tr>
+    <tr><td>Obra:</td><td>{{ c.projeto|default:c.titulo }}</td></tr>
+    <tr><td>Local:</td><td>{{ c.local|default:c.cliente.unidade|default:"–" }}</td></tr>
+    <tr><td>Doc.:</td><td>BOLETIM DE MEDIÇÃO Nº {{ bm.numero|stringformat:"02d" }}{% if bm.revisao %} rev. {{ bm.revisao }}{% endif %} · competência {{ bm.competencia|date:"m/Y" }} · contrato {{ c.codigo }}{% if c.pedido_compra %} · pedido {{ c.pedido_compra }}{% endif %} · {{ bm.get_status_display }}</td></tr>
+  </table>
+  <div class="marca">{% if ev.empresa_principal and ev.empresa_principal.logo %}<img src="{% url 'logo_empresa' ev.empresa_principal.pk %}" alt="logo"><br>{% endif %}
+    <div>EMPRESA: {{ ev.empresa_principal.nome|upper }}</div></div>
+</div>
+<table class="ev">
+  <thead>
+    <tr><th rowspan="2" colspan="2">DESCRIÇÃO DO SERVIÇO</th><th rowspan="2">UN</th><th rowspan="2">EVENTO</th><th rowspan="2">TOTAL (R$)</th><th rowspan="2">PESO</th><th class="gap" rowspan="2"></th>
+      {% for col in ev.colunas %}<th colspan="3">{{ col.titulo }}<div style="font-weight:400;font-size:8px">{{ col.competencia }}{% if col.atual %} · este BM{% endif %}</div></th><th class="gap" rowspan="2"></th>{% endfor %}
+      <th colspan="3">ACUMULADO</th><th class="gap" rowspan="2"></th><th colspan="3">SALDO</th></tr>
+    <tr>{% for col in ev.colunas %}<th>EVT</th><th>%</th><th>Valor R$</th>{% endfor %}<th>EVT</th><th>%</th><th>Valor R$</th><th>EVT</th><th>%</th><th>Valor R$</th></tr>
+  </thead>
+  <tbody>
+  {% for bl in ev.blocos %}
+    <tr class="bloco"><td colspan="4">{{ bl.numero }} - {{ bl.bloco.nome|upper }}{% if bl.bloco.direto %} (pago direto ao fornecedor){% endif %}</td><td class="n">{{ bl.total|brl }}</td><td></td><td class="gap"></td>
+      {% for v in bl.medicao %}<td></td><td class="n">{% if bl.total %}{{ v|pctfr:bl.total }}{% endif %}</td><td class="n {% if forloop.last %}atual{% endif %}">{{ v|brl }}</td><td class="gap"></td>{% endfor %}
+      <td></td><td></td><td class="n">{{ bl.medicao|soma|brl }}</td><td class="gap"></td><td></td><td></td><td class="n">{{ bl.total|sub:bl.medicao_total|brl }}</td></tr>
+    {% for ln in bl.linhas %}
+      {% if ln.folha %}
+      <tr><td>{{ ln.item.codigo }}</td><td class="desc">{{ ln.item.descricao }}{% if ln.observacao %}<br><i style="color:#666">{{ ln.observacao }}</i>{% endif %}</td><td>{{ ln.unidade }}</td><td class="n">{{ ln.contratado_evt|num:2 }}</td><td class="n">{{ ln.total|brl }}</td><td class="n">{{ ln.total|pctfr:bl.total }}</td><td class="gap"></td>
+        {% for cl in ln.celulas %}<td class="n {% if forloop.last %}atual{% endif %}"><b>{{ cl.evt|num:2 }}</b></td><td class="n {% if forloop.last %}atual{% endif %}">{{ cl.pct|pctx }}</td><td class="n {% if forloop.last %}atual{% endif %}">{{ cl.valor|brl }}</td><td class="gap"></td>{% endfor %}
+        {% with a=ln.acumulado s=ln.saldo %}<td class="n ac">{{ a.evt|num:2 }}</td><td class="n ac">{{ a.pct|pctx }}</td><td class="n ac">{{ a.valor|brl }}</td><td class="gap"></td><td class="n ac">{{ s.evt|num:2 }}</td><td class="n ac">{{ s.pct|pctx }}</td><td class="n ac">{{ s.valor|brl }}</td>{% endwith %}</tr>
+      {% else %}
+      <tr class="pacote"><td>{{ ln.item.codigo }}</td><td class="desc" colspan="3">{{ ln.item.descricao }}</td><td class="n">{{ ln.total|brl }}</td><td></td><td class="gap"></td>
+        {% for cl in ln.celulas %}<td></td><td class="n">{{ cl.pct|pctx }}</td><td class="n">{{ cl.valor|brl }}</td><td class="gap"></td>{% endfor %}
+        <td colspan="7"></td></tr>
+      {% endif %}
+    {% endfor %}
+    <tr class="fech"><td colspan="4">{{ bl.numero }}.1 - TOTAL A FATURAR SOBRE MEDIÇÃO</td><td class="n">{{ bl.total|brl }}</td><td></td><td class="gap"></td>{% for v in bl.medicao %}<td></td><td></td><td class="n {% if forloop.last %}atual{% endif %}">{{ v|brl }}</td><td class="gap"></td>{% endfor %}<td></td><td></td><td class="n">{{ bl.medicao|soma|brl }}</td><td class="gap"></td><td colspan="3"></td></tr>
+    <tr class="fech"><td colspan="4">{{ bl.numero }}.2 - (−) ADIANTAMENTO · amortização {{ bl.bloco.pct_amortizacao|pct }}{% if bl.bloco.direto and not bl.bloco.valor_adiantamento %} (do adiantamento de {{ bl.principal_nome }}){% endif %}</td><td class="n">{% if bl.bloco.valor_adiantamento %}-{{ bl.bloco.valor_adiantamento|brl }}{% endif %}</td><td></td><td class="gap"></td>{% for v in bl.amortizacao %}<td></td><td></td><td class="n {% if forloop.last %}atual{% endif %}">{% if v %}-{{ v|brl }}{% else %}–{% endif %}</td><td class="gap"></td>{% endfor %}<td></td><td></td><td class="n">{% if bl.amortizacao|soma %}-{{ bl.amortizacao|soma|brl }}{% else %}–{% endif %}</td><td class="gap"></td><td colspan="3"></td></tr>
+    <tr class="fech"><td colspan="4">{{ bl.numero }}.3 - (−) {{ bl.bloco.rotulo_retencao|upper }} · {{ bl.bloco.pct_retencao|pct }}</td><td class="n">{% if bl.total_retencao %}-{{ bl.total_retencao|brl }}{% endif %}</td><td></td><td class="gap"></td>{% for v in bl.retencao %}<td></td><td></td><td class="n {% if forloop.last %}atual{% endif %}">{% if v %}-{{ v|brl }}{% else %}–{% endif %}</td><td class="gap"></td>{% endfor %}<td></td><td></td><td class="n">{% if bl.retencao|soma %}-{{ bl.retencao|soma|brl }}{% else %}–{% endif %}</td><td class="gap"></td><td colspan="3"></td></tr>
+    <tr class="fech"><td colspan="4">{{ bl.numero }}.4 - {% if bl.bloco.direto %}DESCONTOS NA NF DE {{ bl.principal_nome|upper }}{% else %}TOTAL A RECEBER COM DESCONTOS{% endif %}</td><td></td><td></td><td class="gap"></td>{% for v in bl.a_receber %}<td></td><td></td><td class="n {% if forloop.last %}atual{% endif %}">{{ v|brl }}</td><td class="gap"></td>{% endfor %}<td></td><td></td><td class="n">{{ bl.a_receber|soma|brl }}</td><td class="gap"></td><td colspan="3"></td></tr>
+    <tr><td colspan="99" style="border:0;height:6px"></td></tr>
+  {% endfor %}
+  {% if ev.desconto_direto|soma %}<tr class="geral"><td colspan="6">(−) DESCONTO DIRETO · NFs de terceiros</td><td class="gap"></td>{% for v in ev.desconto_direto %}<td></td><td></td><td class="n">{% if v %}-{{ v|brl }}{% else %}–{% endif %}</td><td class="gap"></td>{% endfor %}<td colspan="7"></td></tr>{% endif %}
+  {% for nome, valores in ev.receber %}
+    <tr class="geral"><td colspan="6">VALOR A RECEBER PELA {{ nome|upper }} NESTE BM</td><td class="gap"></td>{% for v in valores %}<td></td><td></td><td class="n">{{ v|brl }}</td><td class="gap"></td>{% endfor %}<td></td><td></td><td class="n">{{ valores|soma|brl }}</td><td class="gap"></td><td colspan="3"></td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+<div class="ass">
+  <div><b>{{ ev.empresa_principal.nome|upper }}</b><br>{{ c.assinatura_empresa|default:"Nome / data" }}</div>
+  <div><b>{{ c.cliente.razao_social|upper }}</b><br>{{ c.assinatura_cliente|default:"Nome / data" }}</div>
+</div>
+<div class="hist"><b>Histórico deste BM:</b> {% for e in bm.eventos.all %}{{ e.quando|date:"d/m/Y H:i" }} {{ e.para_rotulo }}{% if e.comentario %} ({{ e.comentario }}){% endif %}{% if not forloop.last %} · {% endif %}{% endfor %}</div>
+{% endwith %}
+</body></html>

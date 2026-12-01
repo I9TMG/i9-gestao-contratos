@@ -1,0 +1,12 @@
+*.log
+*.pyc
+*.sqlite3
+.env
+.iniciando-real.lock/
+.iniciando.lock/
+.venv/
+__pycache__/
+db.sqlite3
+db_teste.sqlite3
+media/
+staticfiles/

@@ -1,0 +1,18 @@
+{% extends "base.html" %}{% load formatos %}
+{% block titulo %}Boletins de medição{% endblock %}
+{% block migalha %}<h1>Boletins de medição</h1>{% endblock %}
+{% block conteudo %}
+<div class="cab">
+  <form class="form-linha" method="get"><label>Status<select name="status" onchange="this.form.submit()"><option value="">Todos</option>
+    {% for v, t in status_opcoes %}<option value="{{ v }}"{% if status == v %} selected{% endif %}>{{ t }}</option>{% endfor %}</select></label></form>
+  <span class="mut">Para abrir um BM, entre no contrato › aba BM.</span>
+</div>
+<div class="tabela"><table>
+  <thead><tr><th>BM</th><th>Contrato</th><th>Cliente</th><th>Competência</th><th>Status</th><th class="n">Medição (R$)</th><th class="n">Líquido NF (R$)</th></tr></thead>
+  <tbody>{% for b in bms %}<tr><td><a href="{% url 'bm' b.pk %}"><b>{{ b.rotulo }}</b></a></td><td><a href="{% url 'contrato' b.contrato.pk %}">{{ b.contrato.codigo }}</a></td>
+    <td>{{ b.contrato.cliente.razao_social }}</td><td>{{ b.competencia|date:"m/Y" }}</td>
+    <td>{% include "includes/status.html" with s=b.status rotulo=b.get_status_display %}</td>
+    <td class="n">{{ b.medicao_aprovada|brl }}</td><td class="n">{{ b.liquido|brl }}</td></tr>
+  {% empty %}<tr><td colspan="7" class="vazio">Nenhum BM encontrado.</td></tr>{% endfor %}</tbody>
+</table></div>
+{% endblock %}

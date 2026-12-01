@@ -1,0 +1,43 @@
+{% extends "base.html" %}{% load formatos %}
+{% block titulo %}Previsão de {{ visao }}{% endblock %}
+{% block migalha %}<h1>Previsão de {% if visao == "faturamento" %}faturamento{% else %}recebimento{% endif %}</h1>{% endblock %}
+{% block conteudo %}
+<div class="cab">
+  <div class="acoes">
+    <a class="btn {% if visao == 'faturamento' %}p{% endif %}" href="?visao=faturamento&inicio={{ inicio|date:'Y-m' }}&meses={{ n }}">Faturamento (NF)</a>
+    <a class="btn {% if visao == 'recebimento' %}p{% endif %}" href="?visao=recebimento&inicio={{ inicio|date:'Y-m' }}&meses={{ n }}">Recebimento (caixa)</a>
+  </div>
+  <form class="form-linha" method="get"><input type="hidden" name="visao" value="{{ visao }}">
+    <label>A partir de<input type="month" name="inicio" value="{{ inicio|date:'Y-m' }}"></label>
+    <label>Meses<input type="number" name="meses" value="{{ n }}" min="3" max="18" style="width:70px"></label>
+    <button class="btn">Atualizar</button></form>
+</div>
+
+<div class="cards">
+  <div class="card destaque"><span>Firme no período (NF + BM aprovado)</span><b>R$ {{ periodo_firme|brl0 }}</b><small>{% if periodo_geral %}{{ periodo_firme|pctfr:periodo_geral }} do total{% endif %}</small></div>
+  {% for t in totais %}<div class="card"><span><i class="leg o-{{ t.origem }}"></i>{{ t.rotulo }}</span><b>R$ {{ t.periodo|brl0 }}</b></div>{% endfor %}
+</div>
+<p class="mut" style="margin-top:-6px">{% if visao == "faturamento" %}Valor da NF no mês de competência. BM aprovado entra pelo líquido do BM (medição − descontos); quando a NF do BM é lançada, ele passa a contar como faturado.{% else %}Valor que entra no caixa: NF − descontos (adiantamento, retenção, impostos lançados), na data pela condição de pagamento do contrato (prazo e dias de pagamento; NF no dia {{ "25" }} quando a data não foi lançada).{% endif %} Projeção de um mês que já tem BM é substituída pelo BM e não soma.</p>
+
+<section class="painel">
+  <h2>Mês a mês</h2>
+  <div class="barras">{% for b in barras %}<div class="barra-mes"><div class="pilha">{% for o, v, h in b.partes %}{% if v %}<i class="o-{{ o }}" style="height:{{ h|stringformat:".1f" }}%" title="{{ o }}: R$ {{ v|brl0 }}"></i>{% endif %}{% endfor %}</div><small>{{ b.mes|date:"M/y"|capfirst }}</small><b>{{ b.total|brl0 }}</b></div>{% endfor %}</div>
+  <div class="legenda">{% for o, r in origens %}<span><i class="leg o-{{ o }}"></i>{{ r }}</span>{% endfor %}</div>
+</section>
+
+<div class="tabela"><table class="compacta previsao">
+  <thead><tr><th>Contrato</th><th class="n">Antes de {{ p.meses.0|date:"m/Y" }}</th>{% for m in p.meses %}<th class="n">{{ m|date:"M/y"|capfirst }}</th>{% endfor %}<th class="n">Depois</th><th class="n">Total período</th></tr></thead>
+  <tbody>
+  {% for l in linhas %}
+    <tr><td><a href="{% url 'contrato' l.c.pk %}?aba=faturamento"><b>{{ l.c.codigo }}</b></a><br><span class="mut">{{ l.c.cliente.razao_social }} · {{ l.c.titulo|truncatechars:38 }}</span></td>
+      {% for cel in l.cel %}<td class="n">{% for origem, par in cel.partes.items %}<div class="parte o-{{ origem }}" title="{% for x in par.1 %}{{ x.rotulo }}: {{ x.descricao }} · receb. {{ x.data_recebimento|date:'d/m/Y' }}&#10;{% endfor %}">{{ par.0|brl0 }}</div>{% endfor %}</td>{% endfor %}
+      <td class="n"><b>{{ l.total|brl0 }}</b></td></tr>
+  {% endfor %}
+  </tbody>
+  <tfoot>
+    {% for t in totais %}<tr class="sub"><td><i class="leg o-{{ t.origem }}"></i>{{ t.rotulo }}</td>{% for v in t.vals %}<td class="n">{% if v %}{{ v|brl0 }}{% endif %}</td>{% endfor %}<td class="n">{{ t.periodo|brl0 }}</td></tr>{% endfor %}
+    <tr class="total"><td>Firme (NF + BM aprovado)</td>{% for v in firme %}<td class="n">{{ v|brl0 }}</td>{% endfor %}<td class="n">{{ periodo_firme|brl0 }}</td></tr>
+    <tr class="total"><td>Total previsto</td>{% for v in geral %}<td class="n">{{ v|brl0 }}</td>{% endfor %}<td class="n">{{ periodo_geral|brl0 }}</td></tr>
+  </tfoot>
+</table></div>
+{% endblock %}

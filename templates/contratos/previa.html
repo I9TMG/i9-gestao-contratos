@@ -1,0 +1,47 @@
+{% extends "base.html" %}{% load formatos %}
+{% block titulo %}Prévia da importação · {{ c.codigo }}{% endblock %}
+{% block migalha %}<a href="{% url 'contrato' c.pk %}" class="mut">{{ c.codigo }}</a> › <b>Prévia da importação</b>{% endblock %}
+{% block conteudo %}
+<div class="cab"><div><h1>Prévia da importação</h1><p>Passo 2 de 2 · {{ dados.arquivo }} · nada foi gravado ainda.</p></div></div>
+<form method="post">{% csrf_token %}
+<section class="painel">
+  <h2>Colunas da planilha</h2>
+  <div class="form-linha">
+    {% for campo, rotulo in campos.items %}
+    <label>{{ rotulo }}{% if campo in obrigatorios %} *{% endif %}
+      <select name="col_{{ campo }}"><option value="">— não usar —</option>
+        {% for titulo in dados.cabecalho %}<option value="{{ forloop.counter0 }}"{% if dados.mapa|get:campo == forloop.counter0 %} selected{% endif %}>{{ titulo|default:"(sem título)"|truncatechars:28 }}</option>{% endfor %}
+      </select></label>
+    {% endfor %}
+    <button class="btn" name="acao" value="atualizar">Atualizar prévia</button>
+  </div>
+</section>
+
+<div class="cards">
+  <div class="card"><span>Itens lidos</span><b>{{ previa.itens|length }}</b><small>{{ previa.folhas|length }} mediáveis</small></div>
+  <div class="card"><span>Soma dos itens</span><b>R$ {{ previa.total_itens|brl }}</b></div>
+  <div class="card"><span>Total comercial do contrato</span><b>R$ {{ previa.total_comercial|brl }}</b></div>
+  <div class="card {% if previa.diferenca %}destaque{% endif %}"><span>Diferença</span><b>R$ {{ previa.diferenca|brl }}</b><small>{% if previa.diferenca %}exige justificativa{% else %}conciliado{% endif %}</small></div>
+</div>
+
+{% if previa.erros %}<div class="msg error"><b>Erros (impedem a importação)</b><ul style="margin:6px 0 0">{% for e in previa.erros %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
+{% if previa.avisos %}<div class="msg warning"><b>Avisos</b><ul style="margin:6px 0 0">{% for a in previa.avisos|slice:":20" %}<li>{{ a }}</li>{% endfor %}{% if previa.avisos|length > 20 %}<li>… e mais {{ previa.avisos|length|add:"-20" }}.</li>{% endif %}</ul></div>{% endif %}
+
+<div class="tabela" style="max-height:480px;overflow:auto;margin-bottom:18px"><table>
+  <thead><tr><th>Linha</th><th>Código</th><th>Descrição</th><th>Un</th><th class="n">Qtd</th><th class="n">P. unit.</th><th class="n">Valor</th><th>Critério</th><th>Faturamento</th></tr></thead>
+  <tbody>{% for i in previa.itens %}<tr class="{% if not i.folha %}pacote{% endif %}"><td class="mut">{{ i.linha }}</td><td>{{ i.codigo }}</td><td>{{ i.descricao|truncatechars:70 }}</td><td>{{ i.unidade }}</td>
+    <td class="n">{% if i.folha %}{{ i.quantidade|num }}{% endif %}</td><td class="n">{% if i.folha %}{{ i.preco_unitario|brl }}{% endif %}</td><td class="n">{{ i.valor|brl }}</td>
+    <td>{% if i.folha %}{% if i.criterio == "quantidade" %}Quantidade{% else %}%{% endif %}{% endif %}</td><td>{% if i.vinculo == "direto" %}<b>Direto</b>{% elif i.vinculo == "misto" %}Misto{% else %}Próprio{% endif %}</td></tr>
+  {% empty %}<tr><td colspan="9" class="vazio">Nenhum item lido com este mapeamento.</td></tr>{% endfor %}</tbody>
+</table></div>
+
+<section class="painel">
+  {% if previa.diferenca %}<label for="just"><b>Justificativa da diferença</b> (obrigatória)</label>
+  <textarea id="just" name="justificativa" placeholder="Ex.: desconto comercial de R$ 50.000 aplicado no total do contrato.">{{ justificativa }}</textarea>{% endif %}
+  <div class="acoes" style="margin-top:12px">
+    <button class="btn p" name="acao" value="confirmar"{% if previa.erros %} disabled{% endif %}>Confirmar e gravar baseline</button>
+    <a class="btn" href="{% url 'importar_eap' c.pk %}">Enviar outro arquivo</a>
+  </div>
+</section>
+</form>
+{% endblock %}

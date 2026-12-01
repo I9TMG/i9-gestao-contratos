@@ -1,0 +1,25 @@
+{% extends "base.html" %}{% load static %}
+{% block titulo %}Importar itens · {{ c.codigo }}{% endblock %}
+{% block migalha %}<a href="{% url 'contrato' c.pk %}" class="mut">{{ c.codigo }}</a> › <b>Importar planilha de itens</b>{% endblock %}
+{% block conteudo %}
+<div class="cab"><div><h1>Importar planilha de itens (EAP)</h1><p>Passo 1 de 2 · envie a planilha · no passo 2 você confere a prévia antes de gravar.</p></div></div>
+{% if tem_bm %}<div class="msg error">Este contrato já tem BMs. Itens só mudam por aditivo; a importação será recusada.</div>{% endif %}
+<div class="grade2">
+  <form class="painel" method="post" enctype="multipart/form-data">{% csrf_token %}
+    <h2>Arquivo</h2>
+    <p><input type="file" name="arquivo" accept=".xlsx,.xlsm" required></p>
+    <button class="btn p">Ler planilha</button>
+  </form>
+  <aside class="painel">
+    <h2>Como a planilha deve estar</h2>
+    <ul style="margin:0;padding-left:18px">
+      <li>Uma linha por item, com <b>código</b>, <b>descrição</b> e <b>valor total</b>.</li>
+      <li>Código com pontos define a hierarquia: <b>2.3.1</b> é filho de <b>2.3</b>.</li>
+      <li>Opcional: unidade, quantidade, preço unitário, critério (quantidade ou %), faturamento (próprio ou direto).</li>
+      <li>Pacotes com "faturamento direto" na descrição passam a regra para os filhos.</li>
+      <li>O cabeçalho é localizado sozinho nas 15 primeiras linhas; você pode corrigir o mapeamento na prévia.</li>
+    </ul>
+    <p style="margin-bottom:0"><a href="{% static 'exemplos/eap_exemplo.xlsx' %}">Baixar planilha de exemplo</a></p>
+  </aside>
+</div>
+{% endblock %}

@@ -1,0 +1,259 @@
+"""Regras de cálculo financeiro do Super App.
+
+Funções puras, sem Django e sem banco: recebem e devolvem Decimal.
+Toda regra aqui tem teste em dominio/tests.py. A IA nunca substitui estes cálculos.
+
+Arredondamento: 2 casas, meio para cima (igual ao ROUND do Excel).
+Totais somam valores já arredondados.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, timedelta
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Iterable
+
+CENTAVO = Decimal("0.01")
+QTD = Decimal("0.0001")
+ZERO = Decimal("0.00")
+CEM = Decimal("100")
+
+
+class RegraViolada(ValueError):
+    """Entrada que quebra uma regra de negócio (ex.: medir acima do saldo)."""
+
+
+def d(valor) -> Decimal:
+    """Converte para Decimal sem passar por float."""
+    if isinstance(valor, Decimal):
+        return valor
+    if valor is None or valor == "":
+        return Decimal("0")
+    if isinstance(valor, float):
+        return Decimal(repr(valor))
+    return Decimal(str(valor))
+
+
+def dinheiro(valor) -> Decimal:
+    return d(valor).quantize(CENTAVO, rounding=ROUND_HALF_UP)
+
+
+def quantidade(valor) -> Decimal:
+    return d(valor).quantize(QTD, rounding=ROUND_HALF_UP)
+
+
+def percentual_de(base, percentual) -> Decimal:
+    """Ex.: 5% de 2.206.067,02 = 110.303,35."""
+    return dinheiro(d(base) * d(percentual) / CEM)
+
+
+# --------------------------------------------------------------------------- medição por item
+
+CRITERIO_QUANTIDADE = "quantidade"
+CRITERIO_PERCENTUAL = "percentual"
+
+
+def valor_medido_item(criterio: str, medida, preco_unitario, valor_item) -> Decimal:
+    """Valor de uma medição de item.
+
+    quantidade: medida = quantidade medida × preço unitário.
+    percentual: medida = % do item (incremental) × valor do item.
+    """
+    if criterio == CRITERIO_QUANTIDADE:
+        return dinheiro(d(medida) * d(preco_unitario))
+    if criterio == CRITERIO_PERCENTUAL:
+        return percentual_de(valor_item, medida)
+    raise RegraViolada(f"Critério de medição desconhecido: {criterio}")
+
+
+def capacidade_item(criterio: str, quantidade_contratada) -> Decimal:
+    """O máximo que um item aceita medir: a quantidade contratada ou 100%."""
+    return d(quantidade_contratada) if criterio == CRITERIO_QUANTIDADE else CEM
+
+
+def validar_saldo(criterio: str, quantidade_contratada, anterior, atual) -> None:
+    """Impede medir acima do saldo (anterior + atual > contratado)."""
+    if d(atual) < 0:
+        raise RegraViolada("A medição do período não pode ser negativa.")
+    limite = capacidade_item(criterio, quantidade_contratada)
+    if d(anterior) + d(atual) > limite:
+        saldo = limite - d(anterior)
+        unidade = "%" if criterio == CRITERIO_PERCENTUAL else ""
+        raise RegraViolada(f"Medição acima do saldo: saldo disponível {saldo.normalize()}{unidade}.")
+
+
+@dataclass(frozen=True)
+class LinhaBM:
+    contratado: Decimal
+    anterior: Decimal
+    atual: Decimal
+
+    @property
+    def acumulado(self) -> Decimal:
+        return dinheiro(self.anterior + self.atual)
+
+    @property
+    def residual(self) -> Decimal:
+        return dinheiro(self.contratado - self.acumulado)
+
+    @property
+    def percentual_acumulado(self) -> Decimal:
+        if not self.contratado:
+            return Decimal("0")
+        return (self.acumulado / self.contratado * CEM).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def glosa(proposto, aceito) -> Decimal:
+    """Aprovação parcial: o aceito não passa do proposto; a diferença é glosa."""
+    proposto, aceito = dinheiro(proposto), dinheiro(aceito)
+    if aceito < 0:
+        raise RegraViolada("Valor aceito não pode ser negativo.")
+    if aceito > proposto:
+        raise RegraViolada("Valor aceito maior que o proposto.")
+    return proposto - aceito
+
+
+# --------------------------------------------------------------------------- valor líquido do BM
+
+def amortizacao_adiantamento(medicao, pct_amortizacao, saldo_a_amortizar) -> Decimal:
+    """% da medição, limitado ao que ainda falta amortizar do adiantamento."""
+    calculado = percentual_de(medicao, pct_amortizacao)
+    return max(ZERO, min(calculado, dinheiro(saldo_a_amortizar)))
+
+
+@dataclass(frozen=True)
+class ResumoBM:
+    medicao: Decimal
+    desconto_direto: Decimal
+    retencao: Decimal
+    amortizacao: Decimal
+    faturamento_direto: Decimal = ZERO
+
+    @property
+    def liquido(self) -> Decimal:
+        """A receber no BM: medição − faturamento direto (pago pelo cliente ao fornecedor)
+        − desconto direto (NFs de terceiros) − retenção − amortização."""
+        return dinheiro(self.medicao - self.faturamento_direto - self.desconto_direto
+                        - self.retencao - self.amortizacao)
+
+
+@dataclass(frozen=True)
+class ResumoBloco:
+    """Fechamento de um bloco de faturamento (uma empresa, ou o faturamento direto) num BM."""
+    medicao: Decimal
+    retencao: Decimal
+    amortizacao: Decimal
+    direto: bool = False
+
+    @property
+    def a_receber(self) -> Decimal:
+        """Bloco próprio: medição − retenção − amortização. Bloco direto: o cliente paga o
+        fornecedor, então só os descontos (se houver) pesam na NF da empresa principal."""
+        base = ZERO if self.direto else self.medicao
+        return dinheiro(base - self.retencao - self.amortizacao)
+
+
+def resumo_bloco(medicao, pct_retencao, pct_amortizacao, saldo_a_amortizar, direto=False) -> ResumoBloco:
+    medicao = dinheiro(medicao)
+    return ResumoBloco(medicao=medicao, retencao=percentual_de(medicao, pct_retencao),
+                       amortizacao=amortizacao_adiantamento(medicao, pct_amortizacao, saldo_a_amortizar),
+                       direto=direto)
+
+
+def consolidar(blocos, desconto_direto=0) -> ResumoBM:
+    """Soma os blocos de um BM num resumo único."""
+    blocos = list(blocos)
+    soma = lambda f: dinheiro(sum((getattr(b, f) for b in blocos), ZERO))
+    return ResumoBM(medicao=soma("medicao"), desconto_direto=dinheiro(desconto_direto),
+                    retencao=soma("retencao"), amortizacao=soma("amortizacao"),
+                    faturamento_direto=dinheiro(sum((b.medicao for b in blocos if b.direto), ZERO)))
+
+
+def resumo_bm(medicao, desconto_direto, pct_retencao, pct_amortizacao, saldo_a_amortizar,
+              base_retencao=None) -> ResumoBM:
+    medicao = dinheiro(medicao)
+    base = medicao if base_retencao is None else dinheiro(base_retencao)
+    return ResumoBM(
+        medicao=medicao,
+        desconto_direto=dinheiro(desconto_direto),
+        retencao=percentual_de(base, pct_retencao),
+        amortizacao=amortizacao_adiantamento(medicao, pct_amortizacao, saldo_a_amortizar),
+    )
+
+
+# --------------------------------------------------------------------------- residuais do contrato
+
+@dataclass(frozen=True)
+class Residuais:
+    a_medir: Decimal
+    medido_nao_faturado: Decimal
+    a_faturar: Decimal
+    a_receber: Decimal
+
+
+def residuais(contrato_vigente, medido_aprovado, faturado, recebido) -> Residuais:
+    """PRD §4: contrato de 10 mi, 6 medidos, 4,5 faturados, 3,5 recebidos → 4 / 1,5 / 5,5 / 1."""
+    contrato_vigente, medido_aprovado = dinheiro(contrato_vigente), dinheiro(medido_aprovado)
+    faturado, recebido = dinheiro(faturado), dinheiro(recebido)
+    return Residuais(
+        a_medir=contrato_vigente - medido_aprovado,
+        medido_nao_faturado=medido_aprovado - faturado,
+        a_faturar=contrato_vigente - faturado,
+        a_receber=faturado - recebido,
+    )
+
+
+def a_faturar_nome_proprio(a_medir_escopo_proprio, adiantamento, amortizado,
+                           retencao_retida, faturamento_direto_a_comprar=0) -> Decimal:
+    """Quanto ainda sai em NF da I9TMG num contrato com adiantamento, retenção e faturamento direto.
+
+    = medição a fazer do escopo próprio − adiantamento ainda não amortizado
+      + retenção já retida (liberada no final) + faturamento direto que a I9TMG vai comprar.
+    """
+    a_amortizar = dinheiro(adiantamento) - dinheiro(amortizado)
+    return dinheiro(dinheiro(a_medir_escopo_proprio) - a_amortizar + dinheiro(retencao_retida)
+                    + dinheiro(faturamento_direto_a_comprar))
+
+
+# --------------------------------------------------------------------------- recebimento
+
+def vencimento(data_nf: date, prazo_dias: int, dias_pagamento: Iterable[int] = ()) -> date:
+    """Data da NF + prazo; se o cliente só paga em certos dias (0=segunda … 6=domingo), o próximo válido."""
+    venc = data_nf + timedelta(days=int(prazo_dias))
+    dias = set(int(x) for x in dias_pagamento)
+    if dias:
+        for _ in range(7):
+            if venc.weekday() in dias:
+                break
+            venc += timedelta(days=1)
+    return venc
+
+
+def recebimento_liquido(valor_nf, pct_adiantamento=0, pct_retencao=0, outros_descontos=0) -> Decimal:
+    valor_nf = dinheiro(valor_nf)
+    return dinheiro(valor_nf - percentual_de(valor_nf, pct_adiantamento)
+                    - percentual_de(valor_nf, pct_retencao) - dinheiro(outros_descontos))
+
+
+# --------------------------------------------------------------------------- custo e margem
+
+def eac(realizado, comprometido_aberto, a_comprometer) -> Decimal:
+    return dinheiro(d(realizado) + d(comprometido_aberto) + d(a_comprometer))
+
+
+def margem(receita, custo) -> tuple[Decimal, Decimal]:
+    """(resultado, margem %) com a margem em 1 casa, como no PRD (19%)."""
+    receita, custo = dinheiro(receita), dinheiro(custo)
+    resultado = receita - custo
+    if not receita:
+        return resultado, Decimal("0.0")
+    return resultado, (resultado / receita * CEM).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+
+
+def margem_carteira(pares: Iterable[tuple]) -> Decimal:
+    """Margem consolidada = soma dos resultados ÷ soma das receitas (nunca média de margens)."""
+    receitas = custos = Decimal("0")
+    for receita, custo in pares:
+        receitas += dinheiro(receita)
+        custos += dinheiro(custo)
+    return margem(receitas, custos)[1]

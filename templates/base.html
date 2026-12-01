@@ -1,0 +1,48 @@
+{% load static formatos %}<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% block titulo %}Super App de Contratos{% endblock %} · I9TMG</title>
+<link rel="stylesheet" href="{% static 'css/app.css' %}">
+<script src="{% static 'js/htmx.min.js' %}" defer></script>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="marca">Super App<small>Gestão de contratos · I9TMG</small></div>
+    <select aria-label="Contrato" onchange="if(this.value)location.href='/contratos/'+this.value+'/'">
+      <option value="">Ir para o contrato…</option>
+      {% for ct in contratos_menu %}<option value="{{ ct.pk }}"{% if c and c.pk == ct.pk %} selected{% endif %}>{{ ct.codigo }} · {{ ct.cliente.razao_social|truncatechars:22 }}</option>{% endfor %}
+    </select>
+    {% with r=request.resolver_match.url_name %}
+    <nav>
+      <a href="{% url 'dashboard' %}" class="{% if r == 'dashboard' %}ativo{% endif %}">Dashboard</a>
+      <a href="{% url 'contratos' %}" class="{% if r == 'contratos' or r == 'contrato' or r == 'importar_eap' or r == 'previa_eap' %}ativo{% endif %}">Contratos</a>
+      <a href="{% url 'bms' %}" class="{% if r == 'bms' or r == 'bm' %}ativo{% endif %}">Boletins de medição</a>
+      {% if pode.ver_previsao %}<a href="{% url 'previsao' %}" class="{% if r == 'previsao' and request.GET.visao != 'recebimento' %}ativo{% endif %}">Previsão de faturamento</a>
+      <a href="{% url 'previsao' %}?visao=recebimento" class="{% if r == 'previsao' and request.GET.visao == 'recebimento' %}ativo{% endif %}">Previsão de recebimento</a>{% endif %}
+      <div class="grupo">Próximas etapas</div>
+      <span>Gestão de custos <small>etapa 4</small></span>
+      <span>Aditivos e pleitos <small>etapa 2</small></span>
+      <span>Relatórios <small>etapa 6</small></span>
+      {% if pode.administrar %}<div class="grupo">Administração</div><a href="/admin/">Usuários e cadastros</a>{% endif %}
+    </nav>
+    {% endwith %}
+  </aside>
+  <div class="main">
+    <header class="topo">
+      <div>{% block migalha %}{% endblock %}</div>
+      <div class="quem"><b>{{ user.get_full_name|default:user.username }}</b><br>
+        {% for p in user.perfil.perfis %}{{ p|perfil_rotulo }}{% if not forloop.last %}, {% endif %}{% empty %}{% if user.is_superuser %}Administrador{% endif %}{% endfor %}
+        · <form method="post" action="{% url 'logout' %}" style="display:inline">{% csrf_token %}<button class="btn" style="min-height:28px;padding:0 10px;font-size:12px">Sair</button></form></div>
+    </header>
+    <main class="conteudo">
+      {% for m in messages %}<div class="msg {{ m.tags }}" role="status">{{ m }}</div>{% endfor %}
+      {% block conteudo %}{% endblock %}
+    </main>
+  </div>
+</div>
+{% block scripts %}{% endblock %}
+</body>
+</html>

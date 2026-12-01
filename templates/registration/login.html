@@ -1,0 +1,13 @@
+{% load static %}<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Entrar · Super App de Contratos</title><link rel="stylesheet" href="{% static 'css/app.css' %}"></head>
+<body><div class="login">
+<form method="post">{% csrf_token %}
+  <h1>Super App de Contratos</h1>
+  <p class="mut" style="margin:0">Gestão de contratos, medições e faturamento · I9TMG</p>
+  {% if form.errors %}<div class="msg error">Usuário ou senha incorretos.</div>{% endif %}
+  <label>Usuário<br><input name="username" autofocus required style="width:100%"></label>
+  <label>Senha<br><input type="password" name="password" required style="width:100%"></label>
+  <input type="hidden" name="next" value="{{ next }}">
+  <button class="btn p">Entrar</button>
+</form></div></body></html>

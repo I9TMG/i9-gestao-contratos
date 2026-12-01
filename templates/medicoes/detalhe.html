@@ -1,0 +1,234 @@
+{% extends "base.html" %}{% load formatos l10n %}
+{% block titulo %}{{ bm.rotulo }} · {{ c.codigo }}{% endblock %}
+{% block migalha %}<a href="{% url 'contrato' c.pk %}?aba=bm" class="mut">{{ c.codigo }}</a> › <b>{{ bm.rotulo }}</b>{% endblock %}
+{% block conteudo %}
+{% with st=bm.status aprovar=False %}
+<div class="cab">
+  <div><h1>{{ bm.rotulo }} · {{ bm.competencia|date:"F/Y"|capfirst }}</h1>
+    <p>{{ c.titulo }} · {{ c.cliente }} · {% include "includes/status.html" with s=st rotulo=bm.get_status_display %} · BM: {{ c.get_modelo_bm_display }}</p></div>
+  <div class="acoes no-print">
+    <a class="btn" href="{% url 'bm_xlsx' bm.pk %}">Exportar Excel (modelo I9TMG)</a>
+    <a class="btn" href="{% url 'bm_imprimir' bm.pk %}" target="_blank">Imprimir / PDF</a>
+  </div>
+</div>
+{% if revisoes %}<p class="mut">Outras revisões deste BM: {% for r in revisoes %}<a href="{% url 'bm' r.pk %}">{{ r.rotulo }}</a> ({{ r.get_status_display|lower }}){% if not forloop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+
+<div class="cards">
+  <div class="card"><span>Medição {% if bm.medicao_aprovada is not None %}aceita{% else %}proposta{% endif %}</span><b id="k-med">R$ {{ resumo.medicao|brl }}</b>{% if totais.glosa %}<small class="neg">glosa R$ {{ totais.glosa|brl }}</small>{% endif %}</div>
+  {% if tem_direto %}<div class="card"><span>(−) Faturamento direto</span><b id="k-fd">R$ {{ resumo.faturamento_direto|brl }}</b><small>pago pelo cliente ao fornecedor</small></div>{% endif %}
+  <div class="card"><span>(−) Retenção</span><b id="k-ret">R$ {{ resumo.retencao|brl }}</b></div>
+  <div class="card"><span>(−) Amortização do adiantamento</span><b id="k-am">R$ {{ resumo.amortizacao|brl }}</b></div>
+  <div class="card destaque"><span>(=) A receber neste BM</span><b id="k-liq">R$ {{ resumo.liquido|brl }}</b>
+    <small id="k-emp">{% for nome, v in receber %}{{ nome }}: R$ {{ v|brl }}{% if not forloop.last %} · {% endif %}{% endfor %}</small></div>
+</div>
+
+{% if pode_editar %}
+<form method="post" action="{% url 'bm_salvar' bm.pk %}" id="grade">{% csrf_token %}<input type="hidden" name="versao" value="{{ bm.versao }}"><input type="hidden" name="modo" value="{{ modo }}"></form>
+<section class="painel no-print barra-lancamento">
+  <div class="acoes">
+    <span class="mut">Lançar por:</span>
+    <a class="btn {% if modo == 'acumulado' %}p{% endif %}" href="?modo=acumulado" title="Digite onde o item está agora; o app calcula o avanço do mês">Onde o item está (acumulado)</a>
+    <a class="btn {% if modo == 'periodo' %}p{% endif %}" href="?modo=periodo" title="Digite só o avanço deste mês">Avanço do mês</a>
+    <label class="mut" style="margin-left:12px"><input type="checkbox" id="ver-concluidos"> mostrar itens já concluídos</label>
+    <span style="flex:1"></span>
+    <a class="btn" href="{% url 'bm_planilha' bm.pk %}">Baixar planilha de campo</a>
+    <form method="post" action="{% url 'bm_planilha' bm.pk %}" enctype="multipart/form-data" class="acoes">{% csrf_token %}
+      <input type="file" name="arquivo" accept=".xlsx" required style="max-width:220px">
+      <button class="btn">Enviar preenchida</button>
+    </form>
+  </div>
+  <p class="mut" style="margin:8px 0 0">{% if modo == 'acumulado' %}Digite <b>onde o item está agora</b> (ex.: 60 = 60% fabricado). O app tira o que já foi medido e calcula o avanço do mês.{% else %}Digite <b>só o avanço deste mês</b> (ex.: 15 = mais 15%).{% endif %} Enter vai para o próximo item.</p>
+</section>
+{% elif st == "enviado" and pode.registrar_resposta_cliente %}
+<form method="post" action="{% url 'bm_acao' bm.pk %}" id="grade">{% csrf_token %}<input type="hidden" name="acao" value="aprovar"></form>
+{% endif %}
+
+<div class="tabela" style="margin-bottom:16px"><table class="compacta" id="tabela-bm">
+  <thead><tr><th>Código</th><th>Descrição</th><th>Critério</th><th class="n">Contratado (R$)</th><th class="n">Já medido</th>
+    <th class="n">{% if pode_editar and modo == 'acumulado' %}Onde está agora{% elif pode_editar %}Avanço do mês{% else %}Período{% endif %}</th>
+    <th class="n">Período (R$)</th><th class="n">Acumulado (R$)</th><th>%</th><th class="n">Saldo (R$)</th>
+    {% if st == "enviado" and pode.registrar_resposta_cliente %}<th class="n">Aceito pelo cliente (R$)</th>{% elif totais.aceito is not None %}<th class="n">Aceito (R$)</th><th class="n">Glosa (R$)</th>{% endif %}
+    <th>Observação do avanço físico</th></tr></thead>
+  <tbody>
+  {% for pai, linhas in grupos %}
+    {% if pai %}<tr class="pacote"><td>{{ pai.codigo }}</td><td colspan="13">{{ pai.descricao }}{% if pai.bloco %} <span class="selo st-rascunho">{{ pai.bloco.nome }}</span>{% endif %}</td></tr>{% endif %}
+    {% for l in linhas %}{% with it=l.item bi=l.bm_item %}
+    <tr class="{% if erros|get:it.pk %}erro{% endif %}" data-criterio="{{ it.criterio }}" data-pu="{{ it.preco_unitario|unlocalize }}" data-valor="{{ it.valor|unlocalize }}"
+        data-cap="{{ it.capacidade|unlocalize }}" data-antmed="{{ l.anterior_medida|unlocalize }}" data-ant="{{ l.anterior_valor|unlocalize }}" data-bloco="{{ it.bloco_id|default:'' }}"
+        data-concluido="{% if l.saldo_medida <= 0 and not bi.medida_atual %}1{% endif %}">
+      <td>{{ it.codigo }}</td>
+      <td>{{ it.descricao }}{% if erros|get:it.pk %}<br><small class="neg">{{ erros|get:it.pk }}</small>{% endif %}</td>
+      <td>{% if it.criterio == "quantidade" %}{{ it.quantidade|num }} {{ it.unidade }}{% else %}%{% endif %}</td>
+      <td class="n">{{ it.valor|brl }}</td>
+      <td class="n">{{ l.anterior_medida|num }}{% if it.criterio == "percentual" %}%{% endif %}</td>
+      <td class="n nowrap">{% if pode_editar %}<input form="grade" class="med" name="m_{{ it.pk }}" inputmode="decimal" autocomplete="off"
+            value="{% if valores %}{{ valores|get:it.pk|default_if_none:'' }}{% elif modo == 'acumulado' %}{{ l.acumulado_medida|num_campo }}{% else %}{{ bi.medida_atual|num_campo }}{% endif %}"
+            aria-label="Item {{ it.codigo }}">{% if it.criterio == "percentual" %}<span class="mut">%</span>{% endif %}
+          <button type="button" class="btn mini cheio" title="Concluir: 100% do item" tabindex="-1">100%</button>
+        {% else %}{{ bi.medida_atual|num }}{% if it.criterio == "percentual" %}%{% endif %}{% endif %}</td>
+      <td class="n v-periodo">{{ bi.valor_atual|brl }}</td>
+      <td class="n v-acum">{{ l.acumulado_valor|brl }}</td><td class="v-pct">{{ l.pct_acumulado|pct }}</td><td class="n v-res">{{ l.residual|brl }}</td>
+      {% if st == "enviado" and pode.registrar_resposta_cliente %}<td class="n"><input form="grade" class="med aceito" name="a_{{ it.pk }}" inputmode="decimal" value="{{ bi.valor_atual|num_campo:2 }}" aria-label="Aceito, item {{ it.codigo }}"></td>
+      {% elif totais.aceito is not None %}<td class="n">{{ bi.valor_aceito|brl }}</td><td class="n {% if bi.glosa %}neg{% endif %}">{{ bi.glosa|brl }}</td>{% endif %}
+      <td>{% if pode_editar %}<input form="grade" class="obs" name="o_{{ it.pk }}" maxlength="300" value="{% if obs %}{{ obs|get:it.pk|default_if_none:'' }}{% else %}{{ bi.observacao }}{% endif %}" placeholder="ex.: 100% fabricado" aria-label="Observação, item {{ it.codigo }}">{% else %}<small>{{ bi.observacao }}</small>{% endif %}</td>
+    </tr>{% endwith %}{% endfor %}
+  {% endfor %}
+  <tr class="total"><td></td><td>Total <small class="mut" id="ocultos"></small></td><td></td><td></td><td></td><td></td><td class="n" id="t-periodo">{{ totais.proposto|brl }}</td><td colspan="3"></td>
+    {% if st == "enviado" and pode.registrar_resposta_cliente %}<td class="n" id="t-aceito">{{ totais.proposto|brl }}</td>{% elif totais.aceito is not None %}<td class="n">{{ totais.aceito|brl }}</td><td class="n">{{ totais.glosa|brl }}</td>{% endif %}<td></td></tr>
+  </tbody>
+</table></div>
+
+<div class="grade2">
+  <div>
+    <section class="painel">
+      <h2>Fechamento por empresa</h2>
+      <div class="tabela"><table class="compacta">
+        <thead><tr><th>Bloco</th><th class="n">Medição</th><th class="n">(−) Retenção</th><th class="n">(−) Amortização</th><th class="n">A receber</th></tr></thead>
+        <tbody>{% for f in fechamento %}<tr data-fech="{{ f.bloco.pk }}"><td>{{ f.bloco.nome }}{% if f.bloco.direto %} <span class="selo st-revisao">direto</span>{% endif %}<br><small class="mut">ret. {{ f.bloco.pct_retencao|pct }} · amort. {{ f.bloco.pct_amortizacao|pct }}</small></td>
+          <td class="n f-med">{{ f.resumo.medicao|brl }}</td><td class="n f-ret">{{ f.resumo.retencao|brl }}</td><td class="n f-am">{{ f.resumo.amortizacao|brl }}</td><td class="n f-rec">{{ f.resumo.a_receber|brl }}</td></tr>{% endfor %}</tbody>
+      </table></div>
+      {% if tem_direto %}<p class="mut" style="margin-bottom:0">O faturamento direto é pago pelo cliente ao fornecedor; a retenção e a amortização dele são descontadas na NF da empresa principal.</p>{% endif %}
+    </section>
+  {% if pode_editar %}
+    <section class="painel no-print">
+      <div class="form-linha">
+        <label>Desconto direto: NFs de terceiros sem item no BM (R$)<input form="grade" class="med" name="desconto_direto" id="dd" inputmode="decimal" value="{{ bm.desconto_direto|num_campo:2 }}"></label>
+        <button form="grade" class="btn p">Salvar avanço</button>
+      </div>
+    </section>
+  {% elif st == "enviado" and pode.registrar_resposta_cliente %}
+    <section class="painel no-print">
+      <h2>Resposta do cliente</h2>
+      <p class="mut">Ajuste o valor aceito dos itens glosados. Aprovação com glosa vira "parcialmente aprovado". Os valores ficam congelados.</p>
+      <textarea form="grade" name="comentario" placeholder="Referência da aprovação (e-mail, número do pedido)…"></textarea>
+      <div class="acoes" style="margin-top:10px"><button form="grade" class="btn ok">Registrar aprovação</button></div>
+    </section>
+  {% endif %}
+    <section class="painel no-print">
+      <h2>Ações</h2>
+      <form method="post" action="{% url 'bm_acao' bm.pk %}" class="acoes">{% csrf_token %}
+        {% if st == "rascunho" and pode.elaborar_bm %}<button class="btn p" name="acao" value="enviar_revisao">Enviar para revisão interna</button>{% endif %}
+        {% if st == "revisao" and pode.revisar_bm %}<button class="btn p" name="acao" value="enviar_cliente">Aprovar e enviar ao cliente</button>
+          <button class="btn" name="acao" value="devolver_rascunho">Voltar para rascunho</button>{% endif %}
+        {% if st == "enviado" and pode.registrar_resposta_cliente %}<button class="btn perigo" name="acao" value="devolver">Cliente devolveu</button>{% endif %}
+        {% if st == "aprovado" or st == "parcial" %}{% if pode.liberar_bm %}<button class="btn ok" name="acao" value="liberar">Liberar para faturamento</button>{% endif %}{% endif %}
+        {% if st == "aprovado" or st == "parcial" or st == "liberado" %}{% if pode.estornar_bm %}<button class="btn perigo" name="acao" value="estornar">Estornar</button>{% endif %}{% endif %}
+        <input name="comentario" placeholder="Comentário (obrigatório para devolver ou estornar)" style="flex:1;min-width:240px">
+      </form>
+      {% if st == "liberado" %}<p class="mut" style="margin-bottom:0">Liberado: entra na fila de faturamento. Correção só por estorno, que abre nova revisão.</p>{% endif %}
+      {% if st == "devolvido" or st == "estornado" %}<p class="mut" style="margin-bottom:0">Este BM está fechado. A correção segue na revisão seguinte.</p>{% endif %}
+    </section>
+  </div>
+  <aside class="painel">
+    <h2>Histórico</h2>
+    <ul class="linha-tempo">{% for e in eventos %}<li><b>{{ e.para_rotulo }}</b><small>{{ e.quando|date:"d/m/Y H:i" }} · {% if e.usuario %}{{ e.usuario.get_full_name|default:e.usuario.username }}{% else %}sistema{% endif %}</small>{% if e.comentario %}<small>{{ e.comentario }}</small>{% endif %}</li>{% endfor %}</ul>
+  </aside>
+</div>
+{% endwith %}
+{{ config|json_script:"bm-config" }}
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function(){
+  const cfg = JSON.parse(document.getElementById("bm-config").textContent);
+  const modo = "{{ modo }}";
+  const editando = {% if pode_editar %}true{% else %}false{% endif %};
+  const num = s => { s=String(s??"").trim().replace(/\s|R\$|%/g,""); if(s.includes(",") || /^-?\d{1,3}(\.\d{3})+$/.test(s)) s=s.replace(/\./g,"").replace(",","."); const n=parseFloat(s); return isNaN(n)?null:n; };
+  const brl = n => n.toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2});
+  const r2 = n => Math.round((n+Number.EPSILON)*100)/100;
+  const linhas = [...document.querySelectorAll("#tabela-bm tr[data-criterio]")];
+
+  // mostrar/ocultar itens concluídos
+  const ver = document.getElementById("ver-concluidos");
+  function filtrar(){
+    let ocultos = 0;
+    linhas.forEach(tr => { const esconder = ver && !ver.checked && tr.dataset.concluido === "1"; tr.hidden = esconder; if(esconder) ocultos++; });
+    const o = document.getElementById("ocultos"); if(o) o.textContent = ocultos ? `(${ocultos} item(ns) concluído(s) oculto(s))` : "";
+  }
+  if(ver){ ver.addEventListener("change", filtrar); filtrar(); }
+
+  function periodoDaLinha(tr){
+    const inp = tr.querySelector("input[name^='m_']");
+    const cap = parseFloat(tr.dataset.cap), antmed = parseFloat(tr.dataset.antmed), val = parseFloat(tr.dataset.valor), ant = parseFloat(tr.dataset.ant);
+    if(!inp){ return {v: num(tr.querySelector(".v-periodo").textContent) || 0}; }
+    let digitado = num(inp.value);
+    if(digitado === null) digitado = modo === "acumulado" ? antmed : 0;
+    const medida = modo === "acumulado" ? digitado - antmed : digitado;
+    const invalido = medida < -1e-9 || antmed + medida > cap + 1e-9;
+    inp.classList.toggle("invalido", invalido);
+    inp.title = invalido ? (medida < 0 ? "Menor que o já medido" : "Acima do contratado") : "";
+    let v = tr.dataset.criterio === "quantidade" ? r2(medida*parseFloat(tr.dataset.pu)) : r2(val*medida/100);
+    if(medida > 0 && Math.abs(antmed + medida - cap) < 1e-9) v = r2(val - ant);  // última medição fecha o item
+    if(invalido) v = 0;
+    return {v, val, ant};
+  }
+
+  function recalc(){
+    let porBloco = {}, totalPeriodo = 0, totalAceito = 0;
+    linhas.forEach(tr => {
+      const p = periodoDaLinha(tr);
+      if(tr.querySelector("input[name^='m_']")){
+        tr.querySelector(".v-periodo").textContent = brl(p.v);
+        const acum = p.ant + p.v;
+        tr.querySelector(".v-acum").textContent = brl(acum);
+        tr.querySelector(".v-pct").textContent = (p.val ? acum/p.val*100 : 0).toLocaleString("pt-BR",{maximumFractionDigits:1}) + "%";
+        tr.querySelector(".v-res").textContent = brl(p.val - acum);
+      }
+      let v = p.v;
+      const ac = tr.querySelector("input.aceito");
+      if(ac){ const a = num(ac.value) ?? 0; ac.classList.toggle("invalido", a < 0 || a > p.v + 0.001); totalAceito += a; v = a; }
+      totalPeriodo += p.v;
+      const b = tr.dataset.bloco || cfg.principal;
+      porBloco[b] = (porBloco[b] || 0) + v;
+    });
+    const tp = document.getElementById("t-periodo"); if(tp) tp.textContent = brl(totalPeriodo);
+    const ta = document.getElementById("t-aceito"); if(ta) ta.textContent = brl(totalAceito);
+    // fechamento por bloco: principal primeiro, depois os demais (amortização consome o saldo da fonte)
+    const saldos = Object.fromEntries(Object.entries(cfg.saldos).map(([k,v]) => [k, parseFloat(v)]));
+    const ordem = [...cfg.blocos].sort((a,b) => (a.id === cfg.principal ? -1 : b.id === cfg.principal ? 1 : 0));
+    let med=0, fd=0, ret=0, am=0, porEmpresa = {};
+    ordem.forEach(b => {
+      const m = r2(porBloco[b.id] || 0);
+      const rt = r2(m*parseFloat(b.ret)/100);
+      const fonte = String(b.fonte);
+      const a = Math.max(0, Math.min(r2(m*parseFloat(b.am)/100), r2(saldos[fonte] ?? 0)));
+      saldos[fonte] = (saldos[fonte] ?? 0) - a;
+      const rec = (b.direto ? 0 : m) - rt - a;
+      med += m; ret += rt; am += a; if(b.direto) fd += m;
+      porEmpresa[b.empresa] = (porEmpresa[b.empresa] || 0) + rec;
+      const tr = document.querySelector(`tr[data-fech="${b.id}"]`);
+      if(tr){ tr.querySelector(".f-med").textContent = brl(m); tr.querySelector(".f-ret").textContent = brl(rt);
+              tr.querySelector(".f-am").textContent = brl(a); tr.querySelector(".f-rec").textContent = brl(rec); }
+    });
+    const ddEl = document.getElementById("dd"); const dd = ddEl ? (num(ddEl.value) ?? 0) : parseFloat(cfg.dd);
+    porEmpresa[cfg.principal_empresa] = (porEmpresa[cfg.principal_empresa] || 0) - dd;
+    const set = (id, v) => { const e = document.getElementById(id); if(e) e.textContent = "R$ " + brl(v); };
+    set("k-med", med); set("k-fd", fd); set("k-ret", ret); set("k-am", am); set("k-liq", med - fd - dd - ret - am);
+    const ke = document.getElementById("k-emp");
+    if(ke) ke.textContent = Object.entries(porEmpresa).filter(([n]) => n).map(([n,v]) => `${n}: R$ ${brl(v)}`).join(" · ");
+  }
+
+  if(document.getElementById("grade")){
+    document.querySelectorAll("input[form=grade]").forEach(i => i.addEventListener("input", recalc));
+    // Enter vai para o próximo campo do mesmo tipo, sem enviar
+    const campos = () => [...document.querySelectorAll("#tabela-bm tr:not([hidden]) input.med")];
+    document.querySelectorAll("#tabela-bm input.med, #tabela-bm input.obs").forEach(inp => inp.addEventListener("keydown", e => {
+      if(e.key !== "Enter") return;
+      e.preventDefault();
+      const lista = inp.classList.contains("obs") ? [...document.querySelectorAll("#tabela-bm tr:not([hidden]) input.obs")] : campos();
+      const prox = lista[lista.indexOf(inp) + 1]; if(prox){ prox.focus(); prox.select(); }
+    }));
+    // botão 100%: conclui o item
+    document.querySelectorAll("#tabela-bm .cheio").forEach(btn => btn.addEventListener("click", () => {
+      const tr = btn.closest("tr"), inp = tr.querySelector("input[name^='m_']");
+      const cap = parseFloat(tr.dataset.cap), antmed = parseFloat(tr.dataset.antmed);
+      const alvo = modo === "acumulado" ? cap : cap - antmed;
+      inp.value = String(Math.round(alvo*10000)/10000).replace(".", ",");
+      recalc(); inp.focus();
+    }));
+    recalc();
+  }
+})();
+</script>
+{% endblock %}
